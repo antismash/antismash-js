@@ -340,10 +340,6 @@ function generateTooltip(domain: IDomain, orf: INrpsPksOrf) {
         html += "</dl>";
     }
     html += `AA sequence: ${clipboardCopyConstruct(domain.sequence)}<br>`;
-    if (domain.dna_sequence) {
-        html += `Nucleotide sequence: ${clipboardCopyConstruct(domain.dna_sequence)}<br>`;
-    }
-
     html = replaceWildcardsInText(html, domain);
     return html;
 }
