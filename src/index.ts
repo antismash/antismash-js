@@ -17,7 +17,7 @@ import {createModuleHandlers, drawDomains, redrawDomains} from "./jsdomain.js";
 import {createRecordOverviews} from "./recordOverview.js";
 import {drawStructures} from "./structureDrawing.js";
 import {drawBindingSites} from "./tfbs.js";
-import {drawRegion, locusSelectionHandler, locusToFullId} from "./viewer.js";
+import {drawRegion, locusSelectionHandler, locusToFullId, selectOrfsByLoci} from "./viewer.js";
 
 export { downloadSvg } from "./downloader.js";
 export {createRecordOverviews} from "./recordOverview.js";
@@ -99,6 +99,24 @@ export function switchToRegion() {
         $(`#${anchor} .comparison-selector`).change();
         // trigger any required click-event for the default details tab
         $(`#${anchor} * .body-details-header-active`).first().click();
+        const queryParams = new URLSearchParams(window.location.search);
+        const preselectedGenes: string[] = [];
+        queryParams.forEach((value, key) => {
+            switch (key) {
+                case "gene": {
+                    // only select those that exist
+                    if (!preselectedGenes.includes(value) && region.hasOrf(value)) {
+                        preselectedGenes.push(value);
+                    }
+                }
+                default: {
+                    // ignore any unknown values
+                }
+            }
+        });
+        if (preselectedGenes.length > 0) {
+            selectOrfsByLoci(preselectedGenes);
+        }
     }, 1);
 }
 
