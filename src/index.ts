@@ -1,7 +1,9 @@
 /* License: GNU Affero General Public License v3 or later
    A copy of GNU AGPL v3 should have been included in this software package in LICENSE.txt. */
 
-import {IRecord} from "./classes/pythonStructures.js";
+import {IOrf, IRecord, IRegion} from "./classes/pythonStructures.js";
+import {Region} from "./classes/region.js";
+import {RegionCollection} from "./classes/regionCollection.js";
 import {copyToClipboard} from "./clipboard.js";
 import {drawClusterblast, setClusterblastData} from "./clusterblast.js";
 import {toggleCollapserHandler} from "./collapsers.js";
@@ -26,7 +28,7 @@ export {initDownloadButtons} from "./downloader.js";
 
 const visualiserRoot = "antismash.outputs.html.visualisers";
 
-let allRegions: any = null;
+let allRegions: RegionCollection;
 let resultsData: any = null;
 
 /**
@@ -68,17 +70,18 @@ export function switchToRegion() {
             return;
         }
         $(`.regbutton.${anchor}`).addClass("active");
-        if (allRegions[anchor] !== undefined) {
-            drawRegion(`${anchor}-svg`, allRegions[anchor], 20);
+        const region = allRegions.get(anchor);
+        if (region !== undefined) {
+            drawRegion(`${anchor}-svg`, region, 20);
         }
-        setClusterblastData(anchor, resultsData[anchor]["antismash.modules.clusterblast"], allRegions[anchor]);
+        setClusterblastData(anchor, resultsData[anchor]["antismash.modules.clusterblast"], region);
         if (anchor in resultsData) {
             // draw details domains after the region so locus to id conversion works correctly
             if (`${visualiserRoot}.nrps_pks_domains` in resultsData[anchor]) {
                 drawDomains(anchor, resultsData[anchor][`${visualiserRoot}.nrps_pks_domains`], domainOrfHeight);
             }
             if ("antismash.modules.cluster_compare" in resultsData[anchor]) {
-                setComparisonData(anchor, resultsData[anchor]["antismash.modules.cluster_compare"], allRegions[anchor]);
+                setComparisonData(anchor, resultsData[anchor]["antismash.modules.cluster_compare"], region);
             }
             if (`${visualiserRoot}.bubble_view` in resultsData[anchor]) {
                 drawDomainBubbleData(anchor, resultsData[anchor][`${visualiserRoot}.bubble_view`]);
@@ -87,7 +90,7 @@ export function switchToRegion() {
                 drawGenericDomains(anchor, resultsData[anchor][`${visualiserRoot}.generic_domains`], domainOrfHeight);
             }
             if (`${visualiserRoot}.gene_table` in resultsData[anchor]) {
-                initGeneTableHandler(allRegions[anchor], resultsData[anchor][`${visualiserRoot}.gene_table`]);
+                initGeneTableHandler(region, resultsData[anchor][`${visualiserRoot}.gene_table`]);
             }
             if ("antismash.modules.tfbs_finder" in resultsData[anchor]) {
                 drawBindingSites(anchor, resultsData[anchor]["antismash.modules.tfbs_finder"]);
@@ -287,7 +290,11 @@ export function addHelpTooltipHandlers() {
 }
 
 export function setData(regions: any, results: any, records: IRecord[]) {
-    allRegions = regions;
+    const transformedRegions: Region[] = [];
+    regions.order.forEach((key: string) => {
+        transformedRegions.push(Region.clone(regions[key]));
+    });
+    allRegions = new RegionCollection(transformedRegions);
     resultsData = results;
 }
 
@@ -374,7 +381,7 @@ export function start(regions: any, results: any, records: IRecord[]) {
     initialiseDomains();
     createModuleHandlers();
     drawStructures();
-    setupDetails(regions.order);
+    setupDetails(allRegions.order);
     addHelpTooltipHandlers();
     initDownloadButtons();
 }
