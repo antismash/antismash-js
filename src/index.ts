@@ -17,6 +17,7 @@ import {initGeneTableHandler, IOrfMapping as IGeneOrfMapping} from "./geneTable.
 import {createModuleHandlers, drawDomains, redrawDomains} from "./jsdomain.js";
 import {createRecordOverviews} from "./recordOverview.js";
 import {drawStructures} from "./structureDrawing.js";
+import {drawGenes} from "./subclusters.js";
 import {drawBindingSites} from "./tfbs.js";
 import {drawRegion, locusSelectionHandler, locusToFullId, selectOrfsByLoci} from "./viewer.js";
 
@@ -102,6 +103,9 @@ export function switchToRegion() {
             }
             if ("antismash.modules.tfbs_finder" in resultsData[anchor]) {
                 drawBindingSites(anchor, resultsData[anchor]["antismash.modules.tfbs_finder"]);
+            }
+            if ("antismash.detection.subclusters" in resultsData[anchor]) {
+                drawGenes(anchor, region, resultsData[anchor]["antismash.detection.subclusters"]);
             }
         }
         $(`#${anchor} .comparison-selector`).change();
