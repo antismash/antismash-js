@@ -38,9 +38,16 @@ let HEIGHT = 100;
 const LABEL_HEIGHT = 14;
 const VERSION: string = "0.0.1";
 
+const REGION_CONTAINER_CLASS = "region-svg-container";
 const BAR_GROUP_CLASS = "cluster-bar-group";
-const ORF_GROUP_CLASS = "svgeneorf-group";
-const SELECTED_ORF_CLASS = "svgene-selected-orf";
+
+export const OrfComponentClasses = {
+    BORDER: "svgene-orf-border",
+    FOREGROUND: "svgene-orf",
+    GROUP: "svgeneorf-group",
+    SELECTED_BORDER: "svgene-selected-orf-border",
+    SELECTED_ORF: "svgene-selected-orf",
+} as const;  // required to make the members themselves const
 
 class SourceInfo {
     public sourceData: ISource;
@@ -59,6 +66,39 @@ class SourceInfo {
     }
 }
 
+interface IDrawOptions {
+    readonly identifierPrefix: string;
+    readonly verticalOffset: number;
+    readonly topY: number;
+    readonly labelHeight: number;
+    readonly orfHeight: number;
+    readonly clickCallback: (element: SVGElement | null, data: Orf, ev: Event | undefined) => void;
+}
+
+const DrawDefaults: IDrawOptions = {
+    clickCallback: () => null,
+    identifierPrefix: "",
+    labelHeight: LABEL_HEIGHT,
+    orfHeight: HEIGHT,
+    topY: 0,
+    verticalOffset: 0,
+};
+
+export function OrfDrawOptions(options: Partial<IDrawOptions>): IDrawOptions {
+    return {...DrawDefaults, ...options};
+}
+
+/* tslint:disable-next-line */ // don't complain about two trivial classes in this file
+class CurrentData {
+    public region: IRegion;
+    public containerId: string;
+
+    constructor(region: IRegion, containerId: string) {
+        this.region = region;
+        this.containerId = containerId;
+    }
+}
+
 /**
  * Selects all ORFs in the visualisation by the locus tags/names used in the data.
  *
@@ -66,28 +106,28 @@ class SourceInfo {
  * @param multiSelect - whether the existing selection should be kept selected
  */
 export function selectOrfsByLoci(tags: string[], multiSelect: boolean = false) {
-    if (!displayedRegion) {
+    if (!mainData) {
         return;
     }
     if (tags.length < 1) {
         return;
     }
-    let id = `#${locusToFullId(tags[0])}-${ORF_GROUP_CLASS}`;
+    let id = `#${locusToFullId(tags[0])}-${OrfComponentClasses.GROUP}`;
     let selection = $(id);
     let node: d3.Selection<any, Orf, any, any> = d3selectAll(id);
     let data: Orf = node.datum();
     selection = selection.add($(`#${locusToFullId(data.locusTag)}`));
     if (data.otherSide !== undefined) {
-        selection = selection.add($(`#${locusToFullId(data.otherSide.locusTag)}-${ORF_GROUP_CLASS}`));
+        selection = selection.add($(`#${locusToFullId(data.otherSide.locusTag)}-${OrfComponentClasses.GROUP}`));
     }
     for (const tag of tags.slice(1)) {
-        id = `#${locusToFullId(tag)}-${ORF_GROUP_CLASS}`;
+        id = `#${locusToFullId(tag)}-${OrfComponentClasses.GROUP}`;
         selection = selection.add(id);
 
         node = d3selectAll(id);
         data = node.datum();
         if (data.otherSide !== undefined) {
-            selection = selection.add(`#${locusToFullId(data.otherSide.locusTag)}-${ORF_GROUP_CLASS}`);
+            selection = selection.add(`#${locusToFullId(data.otherSide.locusTag)}-${OrfComponentClasses.GROUP}`);
         }
     }
     if (multiSelect) {
@@ -103,10 +143,10 @@ export function selectOrfsByLoci(tags: string[], multiSelect: boolean = false) {
  * @param locusTag - the locus tag to convert
  */
 export function locusToFullId(locusTag: string): string {
-    if (!displayedRegion) {
+    if (!mainData) {
         return `${tag_to_id(locusTag)}`;
     }
-    return `u${uniqueID - 1}-region${displayedRegion.idx}-${tag_to_id(locusTag)}`;
+    return `u${uniqueID - 1}-region${mainData.region.idx}-${tag_to_id(locusTag)}`;
 }
 
 /**
@@ -128,14 +168,73 @@ export function clearSelectedOrfs() {
 }
 
 /**
+ * Draws the given orfs in the chart element provided.
+ *
+ * @param orfs - the ORFs to draw
+ * @param chart - the SVG DOM element
+ * @param regionIndex - the region index
+ * @param idx - the record index
+ * @param drawOptions - the options
+ * // TODO
+ *
+ * @returns the d3 selection of the drawn ORFs
+ */
+export function drawOrfBase(orfs: Orf[], chart: any, regionIndex: number, idx: number,
+                            options: IDrawOptions): d3.Selection<SVGGElement, Orf, any, any> {
+    chart
+        .attr("option-id-prefix", options.identifierPrefix)
+        .attr("option-voffset", options.verticalOffset)
+        .attr("option-top-y", options.topY)
+        .attr("option-orf-height", options.orfHeight)
+        .attr("option-label-height", options.labelHeight);
+    const identifierPrefix = options.identifierPrefix;
+    const grps: d3.Selection<SVGGElement, Orf, any, any> = chart.selectAll(`g.${OrfComponentClasses.GROUP}`)
+        .data(orfs)
+        .enter().append("g")
+            .attr("data-locus", (d: Orf) => d.locusTag)
+            .attr("class", (d: Orf) => `${OrfComponentClasses.GROUP} ${OrfComponentClasses.SELECTED_ORF} svgene-type-${d.type}-group`)
+            .attr("id", (d: Orf) => `${identifierPrefix}u${idx}-region${regionIndex}-${tag_to_id(d.locusTag)}-${OrfComponentClasses.GROUP}`);
+    // hide the ORF centerline
+    grps.append("polygon")
+        .attr("yTop", options.topY)
+        .attr("points", (d) => geneArrowPoints(d, options))
+        .attr("class", "svgene-orf-bg")
+        .attr("id", (d) => `${identifierPrefix}u${idx}-region${regionIndex}-${tag_to_id(d.locusTag)}-svgeneorf-bg`)
+        .style("fill", "white");
+    // draw the ORF itself
+    grps.append("polygon")
+        .attr("yTop", options.topY)
+        .attr("points", (d) => geneArrowPoints(d, options))
+        .attr("class", (d) => `svgene-type-${d.type} svgene-orf ${OrfComponentClasses.SELECTED_ORF}`)
+        .attr("id", (d) => `${identifierPrefix}u${idx}-region${regionIndex}-${tag_to_id(d.locusTag)}-svgeneorf`)
+        .style("stroke", "none")
+        .style("stroke-width", "0")
+        .attr("opacity", "1");
+    // add the stroke path
+    grps.append("path")
+        .attr("yTop", options.topY)
+        .attr("d", (d) => geneArrowPoints(d, options, true))
+        .attr("class", (d) => `svgene-type-${d.type} ${OrfComponentClasses.BORDER} ${OrfComponentClasses.SELECTED_ORF}-border`)
+        .attr("opacity", "1");
+    if (options.clickCallback !== undefined) {
+        const callback = options.clickCallback;
+        grps.on("click", (
+            function(d, i) {
+                callback(d3select(this).node(), d, event);
+            }));
+    }
+    return grps;
+}
+
+/**
  * Returns a partial SVG path string that will draw the shape of a gene arrow.
  *
  * @param orf - The ORF to build from
  */
-function geneArrowPoints(orf: Orf, pathNotPoly?: boolean): string {
-    const upper: number = orfY + LABEL_HEIGHT + verticalOffset;
-    const lower: number = orfY + LABEL_HEIGHT + HEIGHT - verticalOffset;
-    const middle: number = orfY + LABEL_HEIGHT + (HEIGHT / 2);
+function geneArrowPoints(orf: Orf, options: IDrawOptions, pathNotPoly?: boolean): string {
+    const upper: number = options.topY + options.labelHeight + options.verticalOffset;
+    const middle: number = options.topY + options.labelHeight + (options.orfHeight / 2);
+    const lower: number = options.topY + options.labelHeight + options.orfHeight - options.verticalOffset;
     let asString: string = "";
     if (orf.strand === 1) {
         const start: number = scale(orf.start);
@@ -230,9 +329,10 @@ function ttaCodonPoints(codon: ITTACodon, height: number, offset: number, border
 function drawOrderedRegionOrfs(chart: any, allOrfs: Orf[], borders: Area[], sites: ISites,
                                idx: number, imageHeight: number, width: number, offset: number,
                                selectionStart: number, selectionEnd: number, orfHeight: number): void {
-    if (displayedRegion === null) {
+    if (!mainData) {
       return;
     }
+    const displayedRegion = mainData.region;
     const regionIndex: number = displayedRegion.idx;
     orfY = Math.max.apply(Math, borders.map((border) => border.height)) * 12 + LABEL_HEIGHT;
     HEIGHT = orfHeight;
@@ -252,20 +352,20 @@ function drawOrderedRegionOrfs(chart: any, allOrfs: Orf[], borders: Area[], site
         .data(borders)
         .enter().append("g").attr("class", (d: Area) => `${BAR_GROUP_CLASS} ${d.css}`)
         .on("click", (d: Area) => {
-            if ($(`.${SELECTED_ORF_CLASS}`).length === allOrfs.length || !(d3event.ctrlKey || d3event.metaKey)) {
+            if ($(`.${OrfComponentClasses.SELECTED_ORF}`).length === allOrfs.length || !(d3event.ctrlKey || d3event.metaKey)) {
                 deselectOrfs();
             }
-            select_by_range(d.neighbouringStart, d.neighbouringEnd);
+            selectByRange(chart.node(), d.neighbouringStart, d.neighbouringEnd);
             toggleCandidateClusterCollapsers(d);
             if (d.otherSide !== undefined) {
-                select_by_range(d.otherSide.neighbouringStart, d.otherSide.neighbouringEnd);
+                selectByRange(chart.node(), d.otherSide.neighbouringStart, d.otherSide.neighbouringEnd);
             }
         })
         .on("dblclick", (d: Area) => {
-            select_by_range(d.neighbouringStart, d.neighbouringEnd);
+            selectByRange(chart.node(), d.neighbouringStart, d.neighbouringEnd);
             toggleCandidateClusterCollapsers(d);
             if (d.otherSide !== undefined) {
-                select_by_range(d.otherSide.neighbouringStart, d.otherSide.neighbouringEnd);
+                selectByRange(chart.node(), d.otherSide.neighbouringStart, d.otherSide.neighbouringEnd);
                 if (displayedRegion !== null) {
                     change_view(displayedRegion.start, displayedRegion.end);
                 }
@@ -386,30 +486,13 @@ function drawOrderedRegionOrfs(chart: any, allOrfs: Orf[], borders: Area[], site
         .attr("r", bindingSiteRadius);
 
     // ORFs
-    const orfs: d3.Selection<SVGGElement, Orf, any, any> = chart.selectAll(`g.${ORF_GROUP_CLASS}`)
-        .data(allOrfs)
-        .enter().append("g")
-            .attr("class", (d: Orf) => `${ORF_GROUP_CLASS} ${SELECTED_ORF_CLASS} svgene-type-${d.type}-group`)
-            .attr("id", (d: Orf) => `u${idx}-region${regionIndex}-${tag_to_id(d.locusTag)}-${ORF_GROUP_CLASS}`);
-    // hide the ORF centerline
-    orfs.append("polygon")
-        .attr("points", (d) => geneArrowPoints(d))
-        .attr("class", "svgene-orf-bg")
-        .attr("id", (d) => `u${idx}-region${regionIndex}-${tag_to_id(d.locusTag)}-svgeneorf-bg`)
-        .style("fill", "white");
-    // draw the ORF itself
-    orfs.append("polygon")
-        .attr("points", (d) => geneArrowPoints(d))
-        .attr("class", (d) => `svgene-type-${d.type} svgene-orf ${SELECTED_ORF_CLASS}`)
-        .attr("id", (d) => `u${idx}-region${regionIndex}-${tag_to_id(d.locusTag)}-svgeneorf`)
-        .style("stroke", "none")
-        .style("stroke-width", "0")
-        .attr("opacity", "1");
-    // add the stroke path
-    orfs.append("path")
-        .attr("d", (d) => geneArrowPoints(d, true))
-        .attr("class", (d) => `svgene-type-${d.type} svgene-orf-border ${SELECTED_ORF_CLASS}-border`)
-        .attr("opacity", "1");
+    const options = OrfDrawOptions({
+        labelHeight: LABEL_HEIGHT,
+        orfHeight: HEIGHT,
+        topY: orfY,
+        verticalOffset,
+    });
+    const orfs: d3.Selection<SVGGElement, Orf, any, any> = drawOrfBase(allOrfs, chart, regionIndex, idx, options);
 
     orfs.filter((d: Orf) => d.isSplit()).each(function(d) {
         const dimensions = new Dimensions(width, imageHeight);
@@ -483,7 +566,7 @@ function drawOrderedRegionOrfs(chart: any, allOrfs: Orf[], borders: Area[], site
     // mark ORFs that contain TTA codons
     for (const tta of sites.ttaCodons) {
         for (const locus of tta.containedBy) {
-            const id = `#u${idx}-region${regionIndex}-${tag_to_id(locus)}-${ORF_GROUP_CLASS}`;
+            const id = `#u${idx}-region${regionIndex}-${tag_to_id(locus)}-${OrfComponentClasses.GROUP}`;
             const orf: d3.Selection<SVGElement, Orf, any, any> = d3select(id);
             orf.classed("contains-tta-codon", true);
         }
@@ -599,13 +682,12 @@ function pairOrfs(orfs: Orf[]): boolean {
  */
 export function drawRegion(id: string, regionToDraw: IRegion, height: number,
                            selectionStart?: number, selectionEnd?: number): void {
-    if (displayedRegion) {
-        d3select(`#${displayedRegion.anchor}-svg`).selectAll("*").remove();
+    if (mainData?.region) {
+        d3select(`#${mainData?.region.anchor}-svg`).selectAll("*").remove();
         $(".legend-selected").removeClass("legend-selected");
     }
-    displayedRegion = regionToDraw;
     const region = regionToDraw;
-    if (displayedRegion === null) {
+    if (region === null) {
         return;
     }
     if (typeof selectionStart === "undefined") {
@@ -661,10 +743,11 @@ export function drawRegion(id: string, regionToDraw: IRegion, height: number,
     container.selectAll("div").remove();
     const modifier = containsPairedElements ? 10 : 0;
     const chart = container.append("svg")
+        .attr("class", "internal-orfs-svg")
         .attr("height", realHeight)
         .attr("width", "100%")
         .attr("viewbox", `-1 0 ${width} ${realHeight}`);
-
+    mainData = new CurrentData(region, id);
     if (containsPairedElements) {
         const defs = chart.append("defs");
         const fader = defs.append("linearGradient")
@@ -744,9 +827,10 @@ function boundedValue(minValue: number, value: number, maxValue: number): number
 function createMinimap(chart: any, regionStart: number, regionEnd: number,
                        centerline: number, minimapHeight: number, orfs: Orf[],
                        fullWidth: number): void {
-    if (!displayedRegion) {
+    if (!mainData) {
         return;
     }
+    const displayedRegion = mainData.region;
     minimapScale = d3scaleLinear()
         .domain([regionStart, regionEnd])
         .range([Math.floor(fullWidth * 0.25), Math.floor(fullWidth * 0.75)])
@@ -770,7 +854,7 @@ function createMinimap(chart: any, regionStart: number, regionEnd: number,
             .attr("height", orfHeight)
             .attr("x", (d: Orf) => minimapScale(d.start))
             .attr("y", centerline - orfHeight / 2)
-            .attr("class", (d: Orf) => `svgene-type-${d.type} ${SELECTED_ORF_CLASS} svgene-minimap-orf`)
+            .attr("class", (d: Orf) => `svgene-type-${d.type} ${OrfComponentClasses.SELECTED_ORF} svgene-minimap-orf`)
             .attr("id", (d: Orf) => `svgene-minimap-orf-${tag_to_id(d.locusTag)}`);
 
     const scaledRegionStart = minimapScale(regionStart);
@@ -905,18 +989,19 @@ export function tag_to_id(tag: string): string {
  *
  * @param geneElement - the element representing the ORF
  */
-function multi_select(geneElement: JQuery<HTMLElement>): void {
+export function multi_select(geneElement: JQuery<HTMLElement>): void {
+    const top = geneElement.closest("svg");
     // use the base HTMLElement here because JQuery falls over with hasClass()
-    if (geneElement[0].classList.contains(SELECTED_ORF_CLASS)) {
+    if (geneElement[0].classList.contains(OrfComponentClasses.SELECTED_ORF)) {
         deselectOrfs(geneElement);
         // if it was the last one, reselect everything
-        if ($(`.${ORF_GROUP_CLASS}.${SELECTED_ORF_CLASS}`).length === 0) {
+        if (top.find(`.${OrfComponentClasses.GROUP}.${OrfComponentClasses.SELECTED_ORF}`).length === 0) {
             selectOrfs();
             removeExternalSelectedIndicators();
         }
     } else {
         // if it's the first, deselect everything else first
-        if ($(`.${ORF_GROUP_CLASS}.${SELECTED_ORF_CLASS}`).length === 0) {
+        if (top.find(`.${OrfComponentClasses.GROUP}.${OrfComponentClasses.SELECTED_ORF}`).length === 0) {
             deselectOrfs();
         }
         selectOrfs(geneElement);
@@ -988,10 +1073,11 @@ async function asdb(this: HTMLElement, event: JQuery.Event) {
  * @param element - the ORF element
  * @param skipFocusPanel - whether to skip updates of the associated elements
  */
-function cdsSelector(element: JQuery<HTMLElement>, skipFocusPanel: boolean = false): void {
-    if (!displayedRegion) {
+export function cdsSelector(element: JQuery<HTMLElement>, skipFocusPanel: boolean = false): void {
+    if (!mainData) {
         return;
     }
+    const displayedRegion = mainData.region;
     const node: d3.Selection<any, Orf, any, any> = d3selectAll(element.toArray());
     const data: Orf = node.datum();
     if (!skipFocusPanel) {
@@ -1001,13 +1087,15 @@ function cdsSelector(element: JQuery<HTMLElement>, skipFocusPanel: boolean = fal
         $(".clipboard-copy", panelContent).off("click").click(copyToClipboard);
         $(".asdb-linkout", panelContent).off("click").click(asdb);
     }
-    if (node.classed(SELECTED_ORF_CLASS) && $(`.svgene-orf.${SELECTED_ORF_CLASS}`).length === 1) {
+    const top = element.closest("svg");
+    if (node.classed(OrfComponentClasses.SELECTED_ORF)
+            && top.find(`.svgene-orf.${OrfComponentClasses.SELECTED_ORF}`).length === 1) {
         selectOrfs();
     } else {
         deselectOrfs();
         selectOrfs(element);
         if (data.otherSide) {
-            selectOrfs($(`#${locusToFullId(data.otherSide.locusTag)}-${ORF_GROUP_CLASS}`));
+            selectOrfs($(`#${locusToFullId(data.otherSide.locusTag)}-${OrfComponentClasses.GROUP}`));
         }
     }
     toggleCDSCollapserMatchingElement(element, "cds");
@@ -1017,19 +1105,19 @@ function cdsSelector(element: JQuery<HTMLElement>, skipFocusPanel: boolean = fal
  * Adds event handlers to all visualisation elements
  */
 function createHandlers(): void {
-    $(`.${ORF_GROUP_CLASS}`).mouseover(function(e) {
+    $(`.${OrfComponentClasses.GROUP}`).mouseover(function(e) {
         let id = $(this).attr("id");
         if (typeof id === "undefined") {
             return;
         }
-        id = id.replace(`-${ORF_GROUP_CLASS}`, "-label");
+        id = id.replace(`-${OrfComponentClasses.GROUP}`, "-label");
         $("#" + id).show();
     }).mouseout(function(e) {
         let id = $(this).attr("id");
         if (typeof id === "undefined") {
             return;
         }
-        id = id.replace(`-${ORF_GROUP_CLASS}`, "-label");
+        id = id.replace(`-${OrfComponentClasses.GROUP}`, "-label");
         $("#" + id).hide();
     }).click(tooltip_handler);
     $(".svgene-textarea").click((event: JQuery.Event) => event.stopPropagation());
@@ -1088,9 +1176,9 @@ function hideCDSLevelCollapsers(): void {
  * @param start - the start of the range
  * @param end - the end of the range
  */
-function select_by_range(start: number, end: number): void {
+function selectByRange(chart: HTMLElement, start: number, end: number): void {
     $(".legend-selected").removeClass("legend-selected");
-    $(`.${ORF_GROUP_CLASS}`).each(function(index) {
+    $(chart).find(`.${OrfComponentClasses.GROUP}`).each(function(index) {
         const node: d3.Selection<any, Orf, any, any> = d3selectAll($(this).toArray());
         const data: Orf = node.datum();
         if (start <= data.start && data.end <= end) {
@@ -1108,6 +1196,10 @@ function select_by_range(start: number, end: number): void {
  * @param selected - the selection state to set the ORFs to
  */
 function changeOrfSelectedState(orfs: JQuery<HTMLElement>, selected: boolean) {
+    if (!mainData) {
+        return;
+    }
+    const displayedRegion = mainData.region;
     const opacity = selected ? "1" : "0.5";
     // orfs here includes the minimap ORFs, so halve the number
     const allSelected = displayedRegion && orfs.length / 2 === displayedRegion.orfs.length;
@@ -1117,9 +1209,9 @@ function changeOrfSelectedState(orfs: JQuery<HTMLElement>, selected: boolean) {
 
     const d3orfs: d3.Selection<any, Orf, any, any> = d3selectAll(orfs.toArray());
     // set visibility of orf collection
-    d3orfs.classed(SELECTED_ORF_CLASS, selected);
+    d3orfs.classed(OrfComponentClasses.SELECTED_ORF, selected);
     d3orfs.selectAll(".svgene-orf")
-        .classed(SELECTED_ORF_CLASS, selected)
+        .classed(OrfComponentClasses.SELECTED_ORF, selected)
         .attr("opacity", opacity);
     // ensure any attached circular markers have matching opacity and borders
     d3orfs.selectAll(".circular-marker")
@@ -1135,7 +1227,7 @@ function changeOrfSelectedState(orfs: JQuery<HTMLElement>, selected: boolean) {
             // update the minimap
             d3selectAll(`#svgene-minimap-orf-${tag_to_id(data.locusTag)}`)
                 .attr("opacity", opacity)
-                .classed(SELECTED_ORF_CLASS, selected);
+                .classed(OrfComponentClasses.SELECTED_ORF, selected);
             // update domains related to this orf
             const prefix = locusToFullId(data.locusTag);
             if (selected) {  // not a toggle due to default state sync
@@ -1189,7 +1281,7 @@ function removeExternalSelectedIndicators() {
  */
 function selectOrfs(orfs?: JQuery<HTMLElement>) {
     if (typeof orfs === "undefined") {
-        orfs = $(`.${ORF_GROUP_CLASS}, .svgene-minimap-orf`);
+        orfs = $(`.${REGION_CONTAINER_CLASS}`).find(`.${OrfComponentClasses.GROUP}, .svgene-minimap-orf`);
     }
     changeOrfSelectedState(orfs, true);
 }
@@ -1202,7 +1294,7 @@ function selectOrfs(orfs?: JQuery<HTMLElement>) {
  */
 function deselectOrfs(orfs?: JQuery<HTMLElement>) {
     if (typeof orfs === "undefined") {
-        orfs = $(`.${ORF_GROUP_CLASS}.${SELECTED_ORF_CLASS}`);
+        orfs = $(`.${REGION_CONTAINER_CLASS}`).find(`.${OrfComponentClasses.GROUP}.${OrfComponentClasses.SELECTED_ORF}`);
     }
     changeOrfSelectedState(orfs, false);
 }
@@ -1227,9 +1319,10 @@ function legend_selector(this: HTMLElement, event: JQuery.Event) {
         target = `.${originalID.replace("legend-", "svgene-")}`;
     }
     target += "-group";
+    const container = $(`.${REGION_CONTAINER_CLASS}`);
     if ($(this).hasClass("legend-selected")) {
         $(this).removeClass("legend-selected");
-        deselectOrfs($(target));
+        deselectOrfs(container.find(target));
         if ($(".legend-selected").length === 0) {
             selectOrfs();
         }
@@ -1240,7 +1333,7 @@ function legend_selector(this: HTMLElement, event: JQuery.Event) {
         deselectOrfs();
     }
     $(this).addClass("legend-selected");
-    selectOrfs($(target));
+    selectOrfs(container.find(target));
 }
 
 /**
@@ -1249,12 +1342,12 @@ function legend_selector(this: HTMLElement, event: JQuery.Event) {
  * @param event - the relevant event, if any
  */
 export function zoom_to_selection(event?: JQuery.Event) {
-    if (!displayedRegion) {
+    if (!mainData) {
         return;
     }
     let start = -1;
     let end = -1;
-    $(`.${SELECTED_ORF_CLASS}`).each(function(index) {
+    $(`#${mainData.containerId}`).find(`.${OrfComponentClasses.SELECTED_ORF}`).each(function(index) {
         const node: d3.Selection<any, Orf, any, any> = d3selectAll($(this).toArray());
         const data: Orf = node.datum();
         if (start === -1) {
@@ -1271,20 +1364,13 @@ export function zoom_to_selection(event?: JQuery.Event) {
     if (start === -1 || end === -1) {
         return;
     }
-    change_view(Math.max(displayedRegion.start, start - 3000), Math.min(end + 3000, displayedRegion.end));
+    change_view(Math.max(mainData.region.start, start - 3000), Math.min(end + 3000, mainData.region.end));
 }
 
-/**
- * Changes the currently visible area of the visualisation to the given range
- *
- * @param start - the start of the range
- * @param end - the end of the range
- * @param changedByMinimap - whether the minimap also needs to have it's shown area updated, defaults to false
- */
-function change_view(start: number, end: number, changedByMinimap?: boolean) {
-    if (displayedRegion === null) {
-        return;
-    }
+// TODO
+function updateRender(start: number, end: number, chart: any, region: any,
+                      options: IDrawOptions, changedByMinimap?: boolean,
+        ) {
     let duration = 0;
     if (typeof changedByMinimap === "undefined") {
         changedByMinimap = false;
@@ -1295,23 +1381,23 @@ function change_view(start: number, end: number, changedByMinimap?: boolean) {
     scale.domain([start, end]);
     const midpoint = start + (end - start) / 2;
 
-    const orfs: d3.Selection<any, Orf, any, any> = d3selectAll(".svgene-orf,.svgene-orf-bg");
+    const orfs: d3.Selection<any, Orf, any, any> = chart.selectAll(".svgene-orf,.svgene-orf-bg");
     orfs.transition().duration(duration)
-        .attr("points", (d: Orf) => geneArrowPoints(d));
-    const orfBorders: d3.Selection<any, Orf, any, any> = d3selectAll(".svgene-orf-border");
+        .attr("points", (d: Orf) => geneArrowPoints(d, options));
+    const orfBorders: d3.Selection<any, Orf, any, any> = chart.selectAll(".svgene-orf-border");
     orfBorders.transition().duration(duration)
-        .attr("d", (d: Orf) => geneArrowPoints(d, true));
+        .attr("d", (d: Orf) => geneArrowPoints(d, options, true));
 
-    const orfLabels: d3.Selection<any, Orf, any, any> = d3selectAll(".svgene-locustag *");
+    const orfLabels: d3.Selection<any, Orf, any, any> = chart.selectAll(".svgene-locustag *");
     orfLabels.transition().duration(duration)
         .attr("x", (d: Orf) => d.start < midpoint ? scale(d.start) : scale(d.end))
         .attr("text-anchor", (d: Orf) => d.start < midpoint ? "start" : "end");
 
-    const interactionZones: d3.Selection<any, Area, any, any> = d3selectAll(".cluster-background");
+    const interactionZones: d3.Selection<any, Area, any, any> = chart.selectAll(".cluster-background");
     interactionZones.transition().duration(duration)
         .attr("width", (d: Area) => scale(d.neighbouringEnd) - scale(d.neighbouringStart) - d.getWidthOffset())
         .attr("x", (d: Area) => scale(d.neighbouringStart) + d.getWidthOffset());
-    const clusterBoxes: d3.Selection<any, Area, any, any> = d3selectAll(".cluster-core");
+    const clusterBoxes: d3.Selection<any, Area, any, any> = chart.selectAll(".cluster-core");
     clusterBoxes.transition().duration(duration)
         .attr("width", (d) => scale(d.end) - scale(d.start) - d.getWidthOffset())
         .attr("x", (d) => scale(d.start) + d.getWidthOffset());
@@ -1335,20 +1421,20 @@ function change_view(start: number, end: number, changedByMinimap?: boolean) {
             d instanceof Area ? Math.max(0, scale(d.neighbouringEnd) - scale(end)) - 1 : scale(d.end) - scale(end),
             d.transform.translate.y,
         ).toStyle());
-    const clusterLabels: d3.Selection<SVGTextElement, Area, any, any> = d3selectAll(".clusterlabel");
+    const clusterLabels: d3.Selection<SVGTextElement, Area, any, any> = chart.selectAll(".clusterlabel");
     clusterLabels.transition().duration(duration)
         .attr("x", (d): number => scale((Math.max(d.start, start + 1) + Math.min(d.end, end - 1)) / 2));
-    const resistanceMarkers: d3.Selection<SVGElement, Orf, any, any> = d3selectAll(".svgene-resistance");
+    const resistanceMarkers: d3.Selection<SVGElement, Orf, any, any> = chart.selectAll(".svgene-resistance");
     // because both the data (because of the legend) and the resistance could be undefined
     resistanceMarkers.filter((d: Orf) => d && d.resistance === true)
         .transition().duration(duration)
         .attr("x", (d: Orf) => scale(d.start))
         .attr("width", (d: Orf) => scale(d.end) - scale(d.start));
-    const ttaCodons: d3.Selection<SVGElement, ITTACodon, any, any> = d3selectAll(".svgene-tta-codon");
+    const ttaCodons: d3.Selection<SVGElement, ITTACodon, any, any> = chart.selectAll(".svgene-tta-codon");
     ttaCodons.filter((d: ITTACodon) => typeof d !== "undefined")  // avoid the legend which isn't bound
         .transition().duration(duration)
         .attr("points", (d: ITTACodon) => ttaCodonPoints(d, HEIGHT, orfY, verticalOffset));
-    let bindingSites: d3.Selection<SVGElement, IBindingSite, any, any> = d3selectAll(".svgene-binding-site");
+    let bindingSites: d3.Selection<SVGElement, IBindingSite, any, any> = chart.selectAll(".svgene-binding-site");
     bindingSites = bindingSites.filter((d: IBindingSite) => typeof d !== "undefined").each(function(d: IBindingSite) {
         const x = scale(d.loc + d.len / 2);
         d3select(this).selectAll("line")
@@ -1360,7 +1446,7 @@ function change_view(start: number, end: number, changedByMinimap?: boolean) {
             .attr("cx", x);
     });
 
-    const sourceMarkers: d3.Selection<SVGElement, ISource, any, any> = d3selectAll(".svgene-source-marker");
+    const sourceMarkers: d3.Selection<SVGElement, ISource, any, any> = chart.selectAll(".svgene-source-marker");
     sourceMarkers.transition().duration(duration).attr("x", (d: ISource) => scale(d.recordEnd));
     if (sourceInfo.length < 2) {
         if (axis !== null) {
@@ -1374,24 +1460,24 @@ function change_view(start: number, end: number, changedByMinimap?: boolean) {
             info.scale.range([scale(info.sourceData.recordStart), scale(info.sourceData.recordEnd)]);
         }
         // then transition them into their new positions
-        const subaxes: d3.Selection<any, any, any, any> = d3selectAll(".svgene-subaxis").each(function(d: any) {
+        const subaxes: d3.Selection<any, any, any, any> = chart.selectAll(".svgene-subaxis").each(function(this: any, d: any) {
             d3select(this).transition().duration(duration).call(d.axis);
         });
     }
 
     if (!changedByMinimap) {
-        if ($(`.${SELECTED_ORF_CLASS}`).length === 0) {
+        if ($(`.${OrfComponentClasses.SELECTED_ORF}`).length === 0) {
             selectOrfs();
         }
         const x1 = minimapScale(start);
         const x2 = minimapScale(end);
-        d3select(`#svgene-minimap-grabber-a-${displayedRegion.anchor}`)
+        d3select(`#svgene-minimap-grabber-a-${region.anchor}`)
             .transition().duration(duration)
             .attr("x", x1);
-        d3select(`#svgene-minimap-grabber-b-${displayedRegion.anchor}`)
+        d3select(`#svgene-minimap-grabber-b-${region.anchor}`)
             .transition().duration(duration)
             .attr("x", x2);
-        d3select(`#svgene-minimap-window-${displayedRegion.anchor}`)
+        d3select(`#svgene-minimap-window-${region.anchor}`)
             .transition().duration(duration)
             .attr("x", x1)
             .attr("width", x2 - x1);
@@ -1399,10 +1485,38 @@ function change_view(start: number, end: number, changedByMinimap?: boolean) {
 }
 
 /**
+ * Changes the currently visible area of the visualisation to the given range
+ *
+ * @param start - the start of the range
+ * @param end - the end of the range
+ * @param changedByMinimap - whether the minimap also needs to have it's shown area updated, defaults to false
+ */
+function change_view(start: number, end: number, changedByMinimap?: boolean) {
+    const displayedRegion = mainData?.region;
+    if (!displayedRegion) {
+        return;
+    }
+
+    const charts: d3.Selection<any, IDrawOptions, any, any> = d3selectAll(".internal-orfs-svg");
+    charts.each(function(chartData, i) {
+        const chart = d3select(this);
+        const options = OrfDrawOptions({
+            identifierPrefix: chart.attr("option-id-prefix"),
+            labelHeight: parseInt(chart.attr("option-label-height"), 10),
+            orfHeight: parseInt(chart.attr("option-orf-height"), 10),
+            topY: parseInt(chart.attr("option-top-y"), 10),
+            verticalOffset: parseInt(chart.attr("option-voffset"), 10),
+        });
+        updateRender(start, end, chart, displayedRegion, options, changedByMinimap);
+    });
+}
+
+/**
  * Resets the entire visualistion to the default state
  */
 export function resetView() {
-    if (displayedRegion === null) {
+    const displayedRegion = mainData?.region;
+    if (!displayedRegion) {
         return;
     }
     $(".legend-selected").removeClass("legend-selected");
@@ -1415,7 +1529,8 @@ export function resetView() {
  * Resets the pan/zoom level without changing any other state
  */
 export function resetZoom() {
-    if (displayedRegion === null) {
+    const displayedRegion = mainData?.region;
+    if (!displayedRegion) {
         return;
     }
     change_view(displayedRegion.start, displayedRegion.end);
@@ -1426,6 +1541,6 @@ const sourceInfo: SourceInfo[] = [];
 let minimapScale: d3.ScaleLinear<number, number> = d3scaleLinear().domain([0, 100]).range([0, 100]);
 let verticalOffset: number = 0;
 let orfY: number = 0;
-let displayedRegion: IRegion | null = null;
+let mainData: CurrentData | null = null;
 let scale: d3.ScaleLinear<number, number> = d3scaleLinear().domain([0, 100]).range([0, 100]);
 let uniqueID: number = 0;
