@@ -5,7 +5,8 @@
     ],
     "jsRules": {},
     "rules": {
-        "max-line-length": [true, 130]
+        "max-line-length": [true, 130],
+        "no-unnecessary-type-assertion": true
     },
     "rulesDirectory": []
 }
