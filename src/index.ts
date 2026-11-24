@@ -11,8 +11,9 @@ import {setComparisonData} from "./comparison.js";
 import {setupDetails} from "./detailsSection.js";
 import {drawDomainBubbleData} from "./domainBubbles.js";
 import {initDownloadButtons} from "./downloader.js";
+import {createFilterHandlers, Filters} from "./filters.js";
 import {drawGenericDomains, redrawGenericDomains} from "./genericDomains.js";
-import {initGeneTableHandler} from "./geneTable.js";
+import {initGeneTableHandler, IOrfMapping as IGeneOrfMapping} from "./geneTable.js";
 import {createModuleHandlers, drawDomains, redrawDomains} from "./jsdomain.js";
 import {createRecordOverviews} from "./recordOverview.js";
 import {drawStructures} from "./structureDrawing.js";
@@ -30,6 +31,7 @@ const visualiserRoot = "antismash.outputs.html.visualisers";
 
 let allRegions: RegionCollection;
 let resultsData: any = null;
+let filters: Filters | null = null;
 let config: any = null;
 
 /**
@@ -91,7 +93,12 @@ export function switchToRegion() {
                 drawGenericDomains(anchor, resultsData[anchor][`${visualiserRoot}.generic_domains`], domainOrfHeight);
             }
             if (`${visualiserRoot}.gene_table` in resultsData[anchor]) {
-                initGeneTableHandler(region, resultsData[anchor][`${visualiserRoot}.gene_table`]);
+                let prefilter = "";
+                if (filters !== null) {
+                    prefilter = filters.getGeneQuery();
+                }
+                initGeneTableHandler(region, resultsData[anchor][`${visualiserRoot}.gene_table`],
+                        prefilter);
             }
             if ("antismash.modules.tfbs_finder" in resultsData[anchor]) {
                 drawBindingSites(anchor, resultsData[anchor]["antismash.modules.tfbs_finder"]);
@@ -130,13 +137,15 @@ function nextRegion() {
     const regions = allRegions.order;
     const current = getAnchor();
     let next = "overview";
-    if (current === "overview") {
-        next = regions[0];
-    } else {
-        const currentIndex = regions.indexOf(current);
-        if (currentIndex !== regions.length - 1) {
-            next = regions[currentIndex + 1];
-        }
+    let i = -1;  // starting at the overview
+    if (current !== "overview") {
+        i = regions.indexOf(current);
+    }
+    while (i < regions.length - 1 && $(`#regbutton-${regions[i + 1]}`).is(":hidden")) {
+        i++;
+    }
+    if (i < regions.length - 1) {
+        next = regions[i + 1];
     }
     window.location.href = `#${next}`;
     switchToRegion();
@@ -150,14 +159,16 @@ function nextRegion() {
 function previousRegion() {
     const regions = allRegions.order;
     const current = getAnchor();
-    let prev = "";
-    if (current === "overview") {
-        prev = regions[regions.length - 1];
-    } else {
-        const currentIndex = regions.indexOf(current);
-        if (currentIndex !== 0) {
-            prev = regions[currentIndex - 1];
-        }
+    let prev = "overview";
+    let i = regions.length;
+    if (current !== "overview") {
+        i = regions.indexOf(current);
+    }
+    while (i >= 0 && $(`#regbutton-${regions[i - 1]}`).is(":hidden")) {
+        i--;
+    }
+    if (i > 0) {
+        prev = regions[i - 1];
     }
     window.location.href = `#${prev}`;
     switchToRegion();
@@ -225,6 +236,18 @@ function createOverviewHandlers() {
         }
         event.stopPropagation();
     });
+    const tableData = new Map<string, IGeneOrfMapping>();
+    for (const anchor in resultsData) {
+        if (!resultsData.hasOwnProperty(anchor)) {
+            continue;
+        }
+        const data = resultsData[anchor][`${visualiserRoot}.gene_table`];
+        if (!data) {
+            continue;
+        }
+        tableData.set(anchor, data.orfs);
+    }
+    filters = createFilterHandlers(allRegions.regions, config.filters, tableData);
 }
 
 /**
