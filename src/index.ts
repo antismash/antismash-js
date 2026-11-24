@@ -215,6 +215,15 @@ function createOverviewHandlers() {
             switchToRegion();
         }
     });
+    $("input, textarea").keyup((event: JQuery.Event) => {
+        const key = event.which;
+        // prevent all keypresses from triggering shortcuts while typing
+        // except arrow keys
+        if (key === 37 || key === 39) {
+            return;
+        }
+        event.stopPropagation();
+    });
 }
 
 /**
