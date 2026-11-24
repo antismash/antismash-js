@@ -89,6 +89,7 @@ function createRecordOverview(record: number, regions: IRegion[], recordLength: 
                 .style("transform", new Transform(-1, 1, -width, 15).toStyle());
         }
         const group = container.append("g");
+        group.attr("id", `minimap-region-${data.anchor}`);
         group.append("rect")
             .attr("class", `minimap-region ${data.cssClass}`)
             .attr("y", 15)
