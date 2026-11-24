@@ -30,6 +30,7 @@ const visualiserRoot = "antismash.outputs.html.visualisers";
 
 let allRegions: RegionCollection;
 let resultsData: any = null;
+let config: any = null;
 
 /**
  * An event handler for toggling the visibility of the Download menu in the header.
@@ -195,7 +196,7 @@ function changeElementInRegion(className: string, direction: number) {
 }
 
 /**
- * Adds all event handlrs required for the overview section of the page.
+ * Adds all event handlers required for the overview section of the page.
  */
 function createOverviewHandlers() {
     $("input.overview-switch-compact")
@@ -316,13 +317,14 @@ export function addHelpTooltipHandlers() {
     });
 }
 
-export function setData(regions: any, results: any, records: IRecord[]) {
+export function setData(regions: any, results: any, records: IRecord[], configData: any) {
     const transformedRegions: Region[] = [];
     regions.order.forEach((key: string) => {
         transformedRegions.push(Region.clone(regions[key]));
     });
     allRegions = new RegionCollection(transformedRegions);
     resultsData = results;
+    config = configData;
 }
 
 export function createGeneralHandlers() {
@@ -388,10 +390,14 @@ export function initialiseDomains() {
  * @param regions - the data describing all regions within the output
  * @param results - the data describing additional visualisation results (e.g. gene table)
  * @param recordData - the data describing records/contigs and the genes within them
+ * @param options - configuration options to pass through to components
  */
-export function start(regions: any, results: any, records: IRecord[]) {
+export function start(regions: any, results: any, records: IRecord[], options?: any) {
+    if (!options) {
+        options = {};
+    }
     createRecordOverviews(records);
-    setData(regions, results, records);
+    setData(regions, results, records, options);
     document.addEventListener("keyup", keyUpEvent, false);
     createGeneralHandlers();
     createRegionNavigationHandlers();
